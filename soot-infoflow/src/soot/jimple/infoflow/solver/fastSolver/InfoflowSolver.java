@@ -27,6 +27,7 @@ import soot.jimple.infoflow.solver.functions.SolverCallFlowFunction;
 import soot.jimple.infoflow.solver.functions.SolverCallToReturnFlowFunction;
 import soot.jimple.infoflow.solver.functions.SolverNormalFlowFunction;
 import soot.jimple.infoflow.solver.functions.SolverReturnFlowFunction;
+import soot.jimple.infoflow.util.MethodStats;
 
 /**
  * We are subclassing the JimpleIFDSSolver because we need the same executor for
@@ -81,7 +82,7 @@ public class InfoflowSolver extends IFDSSolver<Unit, Abstraction, IInfoflowCFG>
 	@Override
 	public void applySummary(SootMethod callee, Abstraction d3, Unit callSite, Abstraction d2, Abstraction d1) {
 		Collection<Unit> returnSiteNs = icfg.getReturnSitesOfCallAt(callSite);
-		applyEndSummaryOnCall(d1, callSite, d2, returnSiteNs, callee, d3);
+		applyEndSummaryOnCall(d1, callSite, d2, returnSiteNs, callee, d3, null);
 	}
 
 	@Override
@@ -136,8 +137,8 @@ public class InfoflowSolver extends IFDSSolver<Unit, Abstraction, IInfoflowCFG>
 	}
 
 	@Override
-	protected void processExit(PathEdge<Unit, Abstraction> edge) {
-		super.processExit(edge);
+	protected void processExit(PathEdge<Unit, Abstraction> edge, MethodStats methodRegistered) {
+		super.processExit(edge, methodRegistered);
 
 		if (followReturnsPastSeeds && followReturnsPastSeedsHandler != null) {
 			final Abstraction d1 = edge.factAtSource();

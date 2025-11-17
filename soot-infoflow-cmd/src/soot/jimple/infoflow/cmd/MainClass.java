@@ -1,6 +1,7 @@
 package soot.jimple.infoflow.cmd;
 
 import java.io.File;
+import java.io.FileWriter;
 import java.io.FilenameFilter;
 import java.io.IOException;
 import java.util.Arrays;
@@ -41,6 +42,8 @@ import soot.jimple.infoflow.methodSummary.taintWrappers.TaintWrapperFactory;
 import soot.jimple.infoflow.taintWrappers.EasyTaintWrapper;
 import soot.jimple.infoflow.taintWrappers.ITaintPropagationWrapper;
 import soot.jimple.infoflow.taintWrappers.TaintWrapperSet;
+import soot.jimple.infoflow.util.MethodStats;
+import soot.jimple.infoflow.util.MethodTracker;
 import soot.util.HashMultiMap;
 import soot.util.MultiMap;
 
@@ -365,6 +368,7 @@ public class MainClass {
 					String file = cmd.getOptionValue(OPTION_MISSING_SUMMARIES_FILE);
 					reportMissingSummaryWrapper.writeResults(new File(file));
 				}
+				writeStatsToCSV(MethodTracker.getInstance().methodStatsMap.values().stream().toList(), apkFile.getName().replace(".apk", ""));
 			}
 		} catch (AbortAnalysisException e) {
 			// Silently return
@@ -373,6 +377,28 @@ public class MainClass {
 			return;
 		} catch (Exception e) {
 			System.err.println(String.format("The data flow analysis has failed. Error message: %s", e.getMessage()));
+			e.printStackTrace();
+		}
+	}
+
+	public static void writeStatsToCSV(List<MethodStats> statsList, String apkName) {
+		String filePath = apkName + "_methodstats.csv";
+		try (FileWriter writer = new FileWriter(filePath)) {
+			// Write CSV header
+			writer.append("methodName,methodSignature,factsGen,numberOfStatements,numberOfJumpFns,numberOfInterEdges,numberOfIntraEdges,FFQueries\n");
+
+			// Write each object as a CSV row
+			for (MethodStats stats : statsList) {
+				writer.append(stats.getMethodName()).append(",");
+				writer.append("\"").append(stats.getMethodSignature()).append("\",");
+				writer.append(String.valueOf(stats.getFactsGen())).append(",");
+				writer.append(String.valueOf(stats.getNumberOfStatements())).append(",");
+				writer.append(String.valueOf(stats.getNumberOfJumpFunctions())).append(",");
+				writer.append(String.valueOf(stats.getNumberOfInterEdges())).append(",");
+				writer.append(String.valueOf(stats.getNumberOfIntraEdges())).append(",");
+				writer.append(String.valueOf(stats.getFFQueries())).append("\n");
+			}
+		} catch (IOException e) {
 			e.printStackTrace();
 		}
 	}

@@ -17,6 +17,7 @@ import soot.jimple.infoflow.solver.sparseSolver.propagation.DensePropagation;
 import soot.jimple.infoflow.solver.sparseSolver.propagation.IPropagationStrategy;
 import soot.jimple.infoflow.solver.sparseSolver.propagation.PreciseSparsePropagation;
 import soot.jimple.infoflow.solver.sparseSolver.propagation.SimpleSparsePropagation;
+import soot.jimple.infoflow.util.MethodStats;
 import soot.jimple.toolkits.ide.icfg.BiDiInterproceduralCFG;
 
 /**
@@ -46,10 +47,10 @@ public class SparseInfoflowSolver extends InfoflowSolver {
     }
 
     @Override
-    protected void processNormalFlow(PathEdge<Unit, Abstraction> edge) {
+    protected void processNormalFlow(PathEdge<Unit, Abstraction> edge, MethodStats methodRegistered) {
         // Fallback for implicit flows, which always need the successor statement
         if (this.problem.getManager().getConfig().getImplicitFlowMode().trackControlFlowDependencies()) {
-            super.processNormalFlow(edge);
+            super.processNormalFlow(edge, methodRegistered);
             return;
         }
 
@@ -79,10 +80,10 @@ public class SparseInfoflowSolver extends InfoflowSolver {
     }
 
     @Override
-    protected void processCall(PathEdge<Unit, Abstraction> edge) {
+    protected void processCall(PathEdge<Unit, Abstraction> edge, MethodStats methodRegistered) {
         // Fallback for implicit flows, which always need the successor statement
         if (this.problem.getManager().getConfig().getImplicitFlowMode().trackControlFlowDependencies()) {
-            super.processCall(edge);
+            super.processCall(edge, methodRegistered);
             return;
         }
 
@@ -133,7 +134,7 @@ public class SparseInfoflowSolver extends InfoflowSolver {
                                 if (!addIncoming(sCalledProcN, d3, n, d1, d2))
                                     continue;
 
-                                applyEndSummaryOnCall(d1, n, d2, returnSiteNs, sCalledProcN, d3);
+                                applyEndSummaryOnCall(d1, n, d2, returnSiteNs, sCalledProcN, d3, methodRegistered);
                             }
                         }
                     }

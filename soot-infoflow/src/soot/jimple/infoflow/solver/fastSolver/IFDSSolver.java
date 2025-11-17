@@ -50,6 +50,8 @@ import soot.jimple.infoflow.solver.IncomingRecord;
 import soot.jimple.infoflow.solver.executors.InterruptableExecutor;
 import soot.jimple.infoflow.solver.executors.SetPoolExecutor;
 import soot.jimple.infoflow.solver.memory.IMemoryManager;
+import soot.jimple.infoflow.util.MethodStats;
+import soot.jimple.infoflow.util.MethodTracker;
 import soot.jimple.toolkits.ide.icfg.BiDiInterproceduralCFG;
 import soot.util.ConcurrentHashMultiMap;
 
@@ -88,6 +90,9 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 	public static final boolean DEBUG = logger.isDebugEnabled();
 
 	protected InterruptableExecutor executor;
+
+	@SynchronizedBy
+	private final MethodTracker methodTracker = MethodTracker.getInstance();
 
 	@DontSynchronize("only used by single thread")
 	protected int numThreads;
@@ -285,6 +290,43 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 		propagationCount++;
 	}
 
+	private void updateProfilingInformation(N sourceNode, N sinkStmt, D sourceVal, Set<D> destVals, boolean interP){
+		int numIntraPathEdges = 0;
+		int numInterPathEdges = 0;
+		int numGenFActs = 0;
+		SootMethod method = icfg.getMethodOf(sourceNode);
+		MethodStats registerMethod = methodTracker.getOrregisterMethod(method);
+		if(destVals == null)
+			return;
+		if(interP){
+			if(icfg.isCallStmt(sourceNode)){
+				numInterPathEdges = destVals.size();
+				for (D destVal : destVals) {
+					if(!destVal.equals(zeroValue)){
+						numGenFActs++;
+					}
+				}
+			}
+			if(icfg.isExitStmt(sourceNode)){
+				numInterPathEdges = destVals.size();
+			}
+			registerMethod.incrementFactsGen(numGenFActs);
+			registerMethod.incrementNumberOfInterEdges(numInterPathEdges);
+		}
+		else{
+			numIntraPathEdges = destVals.size();
+			if(destVals.contains(sourceVal)){
+				numGenFActs = destVals.size() - 1;
+			}
+			else{
+				numGenFActs = destVals.size();
+			}
+			registerMethod.incrementFactsGen(numGenFActs);
+			registerMethod.incrementNumberOfIntraEdges(numIntraPathEdges);
+		}
+	}
+
+
 	/**
 	 * Lines 13-20 of the algorithm; processing a call site in the caller's context.
 	 *
@@ -293,7 +335,7 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 	 *
 	 * @param edge an edge whose target node resembles a method call
 	 */
-	protected void processCall(PathEdge<N, D> edge) {
+	protected void processCall(PathEdge<N, D> edge, MethodStats methodRegistered) {
 		final D d1 = edge.factAtSource();
 		final N n = edge.getTarget(); // a call node; line 14...
 
@@ -315,6 +357,7 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 
 						// compute the call-flow function
 						FlowFunction<D> function = flowFunctions.getCallFlowFunction(n, sCalledProcN);
+						methodRegistered.incrementNumberOfFFQueries();
 						Set<D> res = computeCallFlowFunction(function, d1, d2);
 
 						if (res != null && !res.isEmpty()) {
@@ -329,6 +372,7 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 								// for each callee's start point(s)
 								for (N sP : startPointsOf) {
 									// create initial self-loop
+									updateProfilingInformation(n, sP, d2, res, true);
 									schedulingStrategy.propagateCallFlow(d3, sP, d3, n, false); // line 15
 								}
 
@@ -338,7 +382,7 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 								if (!addIncoming(sCalledProcN, d3, n, d1, d2))
 									continue;
 
-								applyEndSummaryOnCall(d1, n, d2, returnSiteNs, sCalledProcN, d3);
+								applyEndSummaryOnCall(d1, n, d2, returnSiteNs, sCalledProcN, d3, methodRegistered);
 							}
 						}
 					}
@@ -351,7 +395,9 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 		// process intra-procedural flows along call-to-return flow functions
 		for (N returnSiteN : returnSiteNs) {
 			FlowFunction<D> callToReturnFlowFunction = flowFunctions.getCallToReturnFlowFunction(n, returnSiteN);
+			methodRegistered.incrementNumberOfFFQueries();
 			Set<D> res = computeCallToReturnFlowFunction(callToReturnFlowFunction, d1, d2);
+			updateProfilingInformation(n, returnSiteN, d2, res, false);
 			if (res != null && !res.isEmpty()) {
 				for (D d3 : res) {
 					if (memoryManager != null)
@@ -374,7 +420,7 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 	}
 
 	protected void applyEndSummaryOnCall(final D d1, final N n, final D d2, Collection<N> returnSiteNs,
-			SootMethod sCalledProcN, D d3) {
+			SootMethod sCalledProcN, D d3, MethodStats methodRegistered) {
 		// line 15.2
 		Set<EndSummary<N, D>> endSumm = endSummary(sCalledProcN, d3);
 
@@ -451,7 +497,7 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 	 *
 	 * @param edge an edge whose target node resembles a method exits
 	 */
-	protected void processExit(PathEdge<N, D> edge) {
+	protected void processExit(PathEdge<N, D> edge, MethodStats methodRegistered) {
 		final N n = edge.getTarget(); // an exit node; line 21...
 		SootMethod methodThatNeedsSummary = icfg.getMethodOf(n);
 
@@ -481,7 +527,9 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 				// compute return-flow function
 				FlowFunction<D> retFunction = flowFunctions.getReturnFlowFunction(c, methodThatNeedsSummary, n,
 						retSiteC);
+				methodRegistered.incrementNumberOfFFQueries();
 				Set<D> targets = computeReturnFlowFunction(retFunction, d1, d2, c, callerSideDs);
+				updateProfilingInformation(n, retSiteC, d2, targets, true);
 				// for each incoming-call value
 				if (targets != null && !targets.isEmpty()) {
 					final D d4 = entry.d1;
@@ -519,7 +567,9 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 				for (N retSiteC : icfg.getReturnSitesOfCallAt(c)) {
 					FlowFunction<D> retFunction = flowFunctions.getReturnFlowFunction(c, methodThatNeedsSummary, n,
 							retSiteC);
+					methodRegistered.incrementNumberOfFFQueries();
 					Set<D> targets = computeReturnFlowFunction(retFunction, d1, d2, c, zeroValueSingleton);
+					updateProfilingInformation(n, retSiteC, d2, targets, true);
 					if (targets != null && !targets.isEmpty()) {
 						for (D d5 : targets) {
 							if (memoryManager != null)
@@ -537,6 +587,7 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 			if (callers.isEmpty()) {
 				FlowFunction<D> retFunction = flowFunctions.getReturnFlowFunction(null, methodThatNeedsSummary, n,
 						null);
+				methodRegistered.incrementNumberOfFFQueries();
 				retFunction.computeTargets(d2);
 			}
 		}
@@ -564,7 +615,7 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 	 *
 	 * @param edge
 	 */
-	protected void processNormalFlow(PathEdge<N, D> edge) {
+	protected void processNormalFlow(PathEdge<N, D> edge, MethodStats methodRegistered) {
 		final D d1 = edge.factAtSource();
 		final N n = edge.getTarget();
 		final D d2 = edge.factAtTarget();
@@ -576,7 +627,9 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 
 			// Compute the flow function
 			FlowFunction<D> flowFunction = flowFunctions.getNormalFlowFunction(n, m);
+			methodRegistered.incrementNumberOfFFQueries();
 			Set<D> res = computeNormalFlowFunction(flowFunction, d1, d2);
+			updateProfilingInformation(n, m, d2, res, false);
 			if (res != null && !res.isEmpty()) {
 				for (D d3 : res) {
 					if (memoryManager != null && d2 != d3)
@@ -741,15 +794,17 @@ public class IFDSSolver<N, D extends FastSolverLinkedNode<D, N>, I extends BiDiI
 
 		public void runInternal() {
 			final N target = edge.getTarget();
+			MethodStats methodRegistered = methodTracker.getOrregisterMethod(icfg.getMethodOf(target));
 			if (icfg.isCallStmt(target)) {
-				processCall(edge);
+				methodRegistered.incrementNumberOfCallEdgesInTheMethod();
+				processCall(edge, methodRegistered);
 			} else {
 				// note that some statements, such as "throw" may be
 				// both an exit statement and a "normal" statement
 				if (icfg.isExitStmt(target))
-					processExit(edge);
+					processExit(edge, methodRegistered);
 				if (!icfg.getSuccsOf(target).isEmpty())
-					processNormalFlow(edge);
+					processNormalFlow(edge, methodRegistered);
 			}
 		}
 
